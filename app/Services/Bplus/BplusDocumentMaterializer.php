@@ -6,6 +6,7 @@ use App\Models\ChartOfAccount;
 use App\Models\Document;
 use App\Services\Accounting\GlPostingService;
 use App\Support\DecimalMath;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -128,21 +129,42 @@ class BplusDocumentMaterializer
                     continue;
                 }
                 $processed++;
-                $processedKeys[] = (int) $row->bplus_key;
-                $documentId = match ($row->kind) {
-                    'booking' => $this->booking($row),
-                    'credit_sale' => $this->creditSale($row),
-                    'opening_ar' => $this->openingAr($row),
-                    'credit_note' => $this->creditNote($row),
-                    'receipt' => $this->receipt($row),
-                    default => null,
-                };
-                DB::table('bplus_sync_documents')->where('id', $row->id)->update([
-                    'document_id' => $documentId,
-                    'problem' => $this->problems[$row->ref] ?? null,
-                    'materialized_hash' => $hash,
-                ]);
-                $count += $documentId ? 1 : 0;
+                $p                unset($this->problems[$row->ref]);
+
+                try {
+                    // A savepoint per BPlus document keeps a duplicate ERP doc number (or another
+                    // row-level constraint error) from aborting the transaction for the whole route.
+                    $documentId = DB::transaction(function () use ($row, $hash) {
+                        $documentId = match ($row->kind) {
+                            'booking' => $this->booking($row),
+                            'credit_sale' => $this->creditSale($row),
+                            'opening_ar' => $this->openingAr($row),
+                            'credit_note' => $this->creditNote($row),
+                            'receipt' => $this->receipt($row),
+                            default => null,
+                        };
+                        DB::table('bplus_sync_documents')->where('id', $row->id)->update([
+                            'document_id' => $documentId,
+                            'problem' => $this->problems[$row->ref] ?? null,
+                            'materialized_hash' => $hash,
+                        ]);
+
+                        return $documentId;
+                    });
+                    $count += $documentId ? 1 : 0;
+                } catch (QueryException $e) {
+                    $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
+                    if ($sqlState !== '23505') {
+                        throw $e;
+                    }
+
+                    $problem = 'สร้างเอกสาร ERP ไม่สำเร็จ: เลขหรือคีย์เอกสารซ้ำกับข้อมูลที่มีอยู่ (SQLSTATE 23505)';
+                    $this->problems[$row->ref] = $problem;
+
+                    // Keep any previous document link/hash intact. The non-null problem forces
+                    // this row to retry on a later sync while other documents continue.
+                    DB::table('bplus_sync_documents')->where('id', $row->id)->update(['problem' => $problem]);
+                }          $count += $documentId ? 1 : 0;
             }
             // รอบที่ไม่มีใบไหนเปลี่ยน (ส่วนใหญ่ของรอบทุก 15 นาที) ยอดค้างและสถานะใบจองเท่าเดิม ไม่ต้องไล่คำนวณทุกใบ
             if ($full || $processed > 0) {
