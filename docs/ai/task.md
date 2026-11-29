@@ -1,3 +1,25 @@
+# Handoff — 2026-11-29 (Isolate BPlus duplicate document failures)
+
+## Commit
+- `77ff58e07e7dd26e4c6b4542ff3bfb74c03566fc`
+
+## ทำอะไรไป
+- `app/Services/Bplus/BplusDocumentMaterializer.php`: ประมวลผลแต่ละเอกสารใน savepoint; จับเฉพาะ PostgreSQL unique violation (SQLSTATE 23505), เก็บข้อความปัญหาไว้ที่เอกสาร BPlus และทำใบอื่นต่อ
+- ข้อผิดพลาดฐานข้อมูลชนิดอื่นยังถูกโยนต่อให้รอบ sync ล้มตามเดิม; ใบที่ชนยังคง retry รอบถัดไป
+- ไม่เปลี่ยนหรือซ่อมเอกสารในฐาน production โดยตรง
+
+## ทดสอบไปแล้วแค่ไหน
+- `php -l app/Services/Bplus/BplusDocumentMaterializer.php`: ผ่าน
+- `git diff --check`: ผ่าน
+- ชุดทดสอบเต็มยังไม่ได้รันในเครื่อง; ต้องผ่าน job test ของ Deploy ERP ก่อนขั้น deploy
+
+## ความเสี่ยง/งานถัดไป
+- เอกสารเลขซ้ำจะถูกแยกเป็นปัญหารายใบและไม่ถูกสร้างอัตโนมัติจนกว่าจะตรวจ/แก้ความขัดแย้ง; เอกสารอื่นในสายทำงานต่อ
+- หลัง deploy ให้ตรวจรอบ B18 ในหน้าเอกสารสายขาย: `erp_documents` ควรมากกว่า 0 และ `problems` แสดงเฉพาะใบที่ชน
+- รายงานปัญหาความเร็ว/การ rebuild เต็มเป็นงานแยกจาก patch นี้
+
+---
+
 # Handoff — 2026-11-27 (Fewer queries per page: AppSetting request memo & User global permission memo, Antigravity)
 
 ## Commit
