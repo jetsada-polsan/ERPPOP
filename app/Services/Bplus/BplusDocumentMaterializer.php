@@ -129,7 +129,9 @@ class BplusDocumentMaterializer
                     continue;
                 }
                 $processed++;
-                $p                unset($this->problems[$row->ref]);
+                $processed++;
+                $processedKeys[] = (int) $row->bplus_key;
+                unset($this->problems[$row->ref]);
 
                 try {
                     // A savepoint per BPlus document keeps a duplicate ERP doc number (or another
@@ -164,7 +166,7 @@ class BplusDocumentMaterializer
                     // Keep any previous document link/hash intact. The non-null problem forces
                     // this row to retry on a later sync while other documents continue.
                     DB::table('bplus_sync_documents')->where('id', $row->id)->update(['problem' => $problem]);
-                }          $count += $documentId ? 1 : 0;
+                }
             }
             // รอบที่ไม่มีใบไหนเปลี่ยน (ส่วนใหญ่ของรอบทุก 15 นาที) ยอดค้างและสถานะใบจองเท่าเดิม ไม่ต้องไล่คำนวณทุกใบ
             if ($full || $processed > 0) {
