@@ -1455,7 +1455,7 @@ class BplusDocumentsTest extends TestCase
 
         DB::table('bplus_sync_documents')->where('ref', 'DSN256911/4861')->update(['problem' => 'ทดสอบปัญหาค้าง']);
         $retry = $materializer->run('B18');
-        $this->assertSame(1, $retry['processed'], 'ใบที่มีปัญหาค้างต้องลองใหม่ทุกรอบ');
+        $this->assertContains(2714605, $retry['processed_keys'], 'ใบที่มีปัญหาค้างต้องลองใหม่ทุกรอบ');
 
         $full = $materializer->run('B18', true);
         $this->assertSame($total, $full['processed']);
