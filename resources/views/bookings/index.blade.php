@@ -81,12 +81,14 @@
                     <i class="bi bi-search"></i>
                     <input name="q" value="{{ $q }}" class="form-control form-control-sm" placeholder="ค้นหาเลขที่ / ชื่อลูกค้า" aria-label="ค้นหาเลขที่ หรือชื่อลูกค้า">
                 </div>
-                <button type="button" class="btn btn-sm rounded-pill px-3" :class="more ? 'btn-secondary' : 'btn-light border'" @click="more = !more" :aria-expanded="more">
-                    <i class="bi bi-sliders me-1"></i> ตัวกรองเพิ่มเติม
-                    @if($moreFilterCount > 0)<span class="badge text-bg-primary ms-1">{{ $moreFilterCount }}</span>@endif
-                </button>
-                <button class="btn btn-sm btn-primary rounded-pill px-3">กรอง</button>
-                <a href="{{ route('bookings.index') }}" class="btn btn-sm btn-link text-muted px-1">ล้าง</a>
+                <div class="booking-filter-actions">
+                    <button type="button" class="btn btn-sm rounded-pill px-3" :class="more ? 'btn-secondary' : 'btn-light border'" @click="more = !more" :aria-expanded="more">
+                        <i class="bi bi-sliders me-1"></i> ตัวกรองเพิ่มเติม
+                        @if($moreFilterCount > 0)<span class="badge text-bg-primary ms-1">{{ $moreFilterCount }}</span>@endif
+                    </button>
+                    <button class="btn btn-sm btn-primary rounded-pill px-3">กรอง</button>
+                    <a href="{{ route('bookings.index') }}" class="btn btn-sm btn-link text-muted px-1">ล้าง</a>
+                </div>
             </div>
             <div class="booking-filter-more" x-show="more" x-cloak>
                 <div class="filter-field">
@@ -257,7 +259,9 @@
     .booking-status-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
     /* The date inputs already show the range; the extra label badge only repeats it. */
     .booking-filter .list-date-range-container > .badge { display: none !important; }
-    .booking-search { position: relative; flex: 1 1 220px; min-width: 200px; }
+    .booking-search { position: relative; flex: 1 1 180px; min-width: 160px; }
+    /* Keep the three buttons together so "ล้าง" never wraps onto a line by itself. */
+    .booking-filter-actions { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; margin-left: auto; }
     .booking-search > i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 13px; pointer-events: none; }
     .booking-search > .form-control { padding-left: 30px; border-radius: 999px; }
     .booking-filter-more { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--erp-border); }
