@@ -32,7 +32,8 @@ if [ "$NGINX_OK" = 1 ] && [ "$SUDO" != nosudo ]; then
   LIVE="$($SUDO nginx -T 2>/dev/null | awk -v s="$SNIPPET" '/^# configuration file /{skip=($4==s":")} !skip' | sed 's/#.*//')"
   has() { grep -Eq "(^|[;{[:space:]])$1[[:space:]]" <<<"$LIVE"; }
   r nginx_version "$(nginx -v 2>&1 | sed 's/.*\///')"
-  r nginx_confd_included "$(grep -Eq 'include[[:space:]]+/etc/nginx/conf.d/\*\.conf' <<<"$LIVE" && echo yes || echo no)"
+  CONFD=no; grep -Fq 'include /etc/nginx/conf.d/*.conf' <<<"$(tr -s '[:space:]' ' ' <<<"$LIVE")" && CONFD=yes
+  r nginx_confd_included "$CONFD"
   r nginx_existing "$(for d in server_tokens gzip gzip_vary gzip_min_length gzip_types expires; do has "$d" && printf '%s ' "$d"; done)"
 
   {
@@ -85,7 +86,7 @@ done
 
 # ================= apply =================
 if [ "${NGINX_OK}" = 1 ] && [ "$SUDO" != nosudo ]; then
-  if ! grep -Eq "include[[:space:]]+/etc/nginx/conf.d/*.conf" <<<"$LIVE"; then
+  if [ "$CONFD" != yes ]; then
     r nginx_apply "skipped: conf.d is not included by nginx.conf"
   elif [ "$(grep -vc "^#" /tmp/jeterp-tuning.conf)" -gt 0 ]; then
     $SUDO tar -czf "/root/nginx-backup-$TS.tgz" /etc/nginx 2>/dev/null || $SUDO tar -czf "/tmp/nginx-backup-$TS.tgz" /etc/nginx
