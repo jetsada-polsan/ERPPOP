@@ -25,8 +25,15 @@ use RuntimeException;
  */
 class PosAdminController extends Controller
 {
-    public function index(PosAdminOverview $overview, PosReleaseManifest $releases): View
+    public function index(Request $request, PosAdminOverview $overview, PosReleaseManifest $releases): View
     {
+        $diagnosticDevice = null;
+        $diagnosticHistory = collect();
+        if ($request->filled('diagnostics_for')) {
+            $diagnosticDevice = PosDevice::with('branch')->findOrFail($request->integer('diagnostics_for'));
+            $diagnosticHistory = $diagnosticDevice->diagnosticRuns()->latest('id')->limit(100)->get();
+        }
+
         return view('pos-admin.index', [
             'branches' => $overview->branches(),
             'devices' => $overview->devices(),
@@ -38,6 +45,8 @@ class PosAdminController extends Controller
             'jetPythonInstaller' => JetPosPythonInstaller::current(),
             'vueInstaller' => $releases->current(),
             'onlineMinutes' => PosAdminOverview::ONLINE_MINUTES,
+            'diagnosticDevice' => $diagnosticDevice,
+            'diagnosticHistory' => $diagnosticHistory,
         ]);
     }
 

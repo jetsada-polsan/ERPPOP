@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -483,7 +484,7 @@ class ProvisioningService:
         return response
 
     # ── orchestrator ─────────────────────────────────────────────
-    def sync_down(self, branch_id: int) -> dict[str, Any]:
+    def sync_down(self, branch_id: int, datasets: list[str] | None = None) -> dict[str, Any]:
         """ดึงข้อมูลลงเครื่องแบบแยกชุดและบันทึกผลทุกชุด
 
         การ sync ซ้ำปลอดภัย: ข้อมูล master ใช้ upsert/ปิดใช้งานแบบไม่ลบ ส่วน
@@ -497,10 +498,18 @@ class ProvisioningService:
         )
         self.db.commit()
         result: dict[str, Any] = {}
+        operations = {
+            "catalog": lambda: self.pull_catalog(branch_id),
+            "cashiers": lambda: self.pull_cashiers(branch_id),
+            "promotions": lambda: self.pull_promotions(branch_id),
+        }
         try:
-            result["catalog"] = self._sync_dataset("catalog", lambda: self.pull_catalog(branch_id))
-            result["cashiers"] = self._sync_dataset("cashiers", lambda: self.pull_cashiers(branch_id))
-            result["promotions"] = self._sync_dataset("promotions", lambda: self.pull_promotions(branch_id))
+            selected = list(operations) if datasets is None else list(dict.fromkeys(datasets))
+            unknown = set(selected) - set(operations)
+            if unknown:
+                raise ValueError(f"ไม่รู้จักชุดข้อมูล POS: {', '.join(sorted(unknown))}")
+            for entity in selected:
+                result[entity] = self._sync_dataset(entity, operations[entity])
             with self.db:
                 self.db.execute(
                     "UPDATE sync_runs SET status = 'synced', finished_at = ?, datasets_json = ? WHERE run_uuid = ?",
@@ -514,6 +523,70 @@ class ProvisioningService:
                     (now(), json.dumps(result, ensure_ascii=False), str(error)[:1000], run_uuid),
                 )
             raise
+
+    def check_and_sync(self, branch_id: int, *, pending_bills: int = 0,
+                       app_version: str = "dev") -> dict[str, Any]:
+        """ถาม server ว่าข้อมูล master เปลี่ยนหรือไม่ แล้วดึงเฉพาะชุดที่ stale.
+
+        เวอร์ชันจะถูกบันทึกใน SQLite หลังดึงชุดนั้นสำเร็จเท่านั้น เพื่อให้การ retry
+        หลัง network error ไม่ทำให้เครื่องประกาศข้อมูลเก่าราวกับเป็นข้อมูลล่าสุด.
+        """
+        check_started = time.perf_counter()
+        key = "pos_applied_versions"
+        applied = self._get_setting(key)
+        if not isinstance(applied, dict):
+            applied = {}
+        counts = self._master_counts()
+        payload = {
+            "applied": applied,
+            "pending_bills": max(0, int(pending_bills)),
+            "app_version": str(app_version)[:40],
+            "counts": counts,
+        }
+        status = self.api.post("/api/pos/sync-check", payload)
+        if not status.get("success", False):
+            raise RuntimeError(status.get("message", "ตรวจสถานะ sync กับ ERP ไม่สำเร็จ"))
+        versions = status.get("versions")
+        if not isinstance(versions, dict):
+            raise RuntimeError("ERP ไม่คืนเวอร์ชันข้อมูล POS ที่ถูกต้อง")
+        allowed = {"catalog", "cashiers", "promotions"}
+        stale = [name for name in status.get("stale", []) if name in allowed]
+        pulled: dict[str, Any] = {}
+        if stale:
+            pulled = self.sync_down(branch_id, stale)
+            # Save only versions for datasets whose pull completed successfully.
+            applied.update({name: str(versions[name]) for name in stale if name in versions})
+            with self.db:
+                self._put_setting(key, applied)
+            counts = self._master_counts()
+            report = self.api.post("/api/pos/sync-check", {
+                "applied": applied,
+                "pending_bills": max(0, int(pending_bills)),
+                "app_version": str(app_version)[:40],
+                "pulled": True,
+                "counts": counts,
+            })
+        else:
+            report = status
+        check_metrics = {
+            "checked_at": now(),
+            "duration_ms": int((time.perf_counter() - check_started) * 1000),
+            "changed_sets": stale,
+            "downloaded_items": sum(int(value.get("upserted", 0)) for value in pulled.values()
+                                     if isinstance(value, dict)),
+        }
+        with self.db:
+            self._put_setting("pos_sync_check_last", check_metrics)
+        return {"stale": stale, "download": pulled, "report": report, "metrics": check_metrics}
+
+    def _master_counts(self) -> dict[str, int]:
+        return {
+            "catalog": int(self.db.execute(
+                "SELECT count(*) FROM products WHERE active = 1 AND server_id IS NOT NULL"
+            ).fetchone()[0]),
+            "cashiers": int(self.db.execute("SELECT count(*) FROM local_cashiers WHERE active = 1").fetchone()[0]),
+            "promotions": int(self.db.execute("SELECT count(*) FROM qty_promotions").fetchone()[0]),
+        }
 
     def sync_status(self) -> dict[str, dict[str, Any]]:
         """สถานะ sync รายชุดสำหรับหน้า IT และการตรวจสอบเครื่องโดยไม่ยิง network."""

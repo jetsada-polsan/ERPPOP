@@ -329,7 +329,7 @@ class PermissionMatrixTest extends TestCase
             }
         }
 
-        $this->assertSame(26, $posCount); // +1 sync-check (pos.device)
+        $this->assertSame(27, $posCount); // +1 sync-check +1 diagnostics (pos.device)
         $this->assertSame(6, $memberCount);
         $this->assertSame(9, $ocrCount);
         $this->assertSame('api.line.webhook', Route::getRoutes()->getByName('api.line.webhook')->getName());

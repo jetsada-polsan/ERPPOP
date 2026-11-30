@@ -8,6 +8,7 @@ use App\Models\AppSetting;
 use App\Models\AuditLog;
 use App\Models\DiscountCard;
 use App\Models\PosDevice;
+use App\Models\PosDeviceDiagnosticRun;
 use App\Models\PosOfflineSale;
 use App\Models\PosReceipt;
 use App\Models\PosTerminal;
@@ -208,6 +209,70 @@ class PosApiController extends Controller
             'counts' => $serverCounts,
             'resolved_sales' => $this->resolvedReviewSales($device, (array) ($data['review_uuids'] ?? [])),
         ]);
+    }
+
+    /** รับผลตรวจเครื่องที่ผู้ใช้กดเองและผูกกับ Device Token ที่ยืนยันแล้ว */
+    public function storeDiagnostics(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'run_uuid' => ['required', 'uuid'],
+            'mode' => ['required', 'in:quick,standard,detailed'],
+            'started_at' => ['required', 'date'],
+            'duration_ms' => ['required', 'integer', 'min:0', 'max:600000'],
+            'metrics' => ['required', 'array'],
+            'metrics.mode_label' => ['required', 'string', 'max:30'],
+            'metrics.machine' => ['required', 'array'],
+            'metrics.machine.os' => ['required', 'string', 'max:40'],
+            'metrics.machine.os_release' => ['nullable', 'string', 'max:80'],
+            'metrics.machine.cpu_logical_cores' => ['nullable', 'integer', 'min:1', 'max:256'],
+            'metrics.machine.cpu_busy_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'metrics.machine.memory_total_mb' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+            'metrics.machine.memory_free_mb' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+            'metrics.machine.memory_free_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'metrics.machine.disk_total_mb' => ['required', 'integer', 'min:0', 'max:100000000'],
+            'metrics.machine.disk_free_mb' => ['required', 'integer', 'min:0', 'max:100000000'],
+            'metrics.machine.disk_free_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'metrics.storage' => ['required', 'array'],
+            'metrics.local' => ['required', 'array'],
+            'metrics.local.datasets' => ['present', 'array', 'max:30'],
+            'metrics.sqlite.integrity' => ['required', 'in:skipped,ok,failed'],
+            'metrics.network' => ['required', 'array'],
+            'metrics.network.attempts' => ['required', 'integer', 'min:0', 'max:10'],
+            'metrics.network.successes' => ['required', 'integer', 'min:0', 'max:10'],
+            'metrics.network.failures' => ['required', 'integer', 'min:0', 'max:10'],
+            'metrics.network.p95_ms' => ['nullable', 'numeric', 'min:0', 'max:120000'],
+            'assessment' => ['required', 'array'],
+            'assessment.grade' => ['required', 'in:healthy,warning,critical'],
+            'assessment.flags' => ['present', 'array', 'max:20'],
+            'assessment.flags.*.level' => ['required', 'in:warning,critical'],
+            'assessment.flags.*.code' => ['required', 'string', 'max:40'],
+            'assessment.flags.*.text' => ['required', 'string', 'max:160'],
+            'assessment.recommendations' => ['present', 'array', 'max:20'],
+            'assessment.recommendations.*' => ['string', 'max:255'],
+            'assessment.current_sync_interval_minutes' => ['required', 'integer', 'min:1', 'max:60'],
+            'assessment.sync_cadence_advice' => ['required', 'string', 'max:255'],
+            'assessment.decision' => ['required', 'string', 'max:255'],
+        ]);
+        if (strlen((string) json_encode($data['metrics'], JSON_UNESCAPED_UNICODE)) > 24000) {
+            return response()->json(['success' => false, 'message' => 'รายงานตรวจเครื่องมีขนาดใหญ่เกินไป'], 413);
+        }
+
+        $device = $request->attributes->get('pos_device');
+        abort_unless($device, 401);
+        $run = PosDeviceDiagnosticRun::updateOrCreate(
+            ['pos_device_id' => $device->id, 'run_uuid' => $data['run_uuid']],
+            [
+                'mode' => $data['mode'], 'started_at' => $data['started_at'],
+                'duration_ms' => $data['duration_ms'], 'grade' => $data['assessment']['grade'],
+                'metrics' => $data['metrics'], 'assessment' => $data['assessment'],
+            ],
+        );
+        $keepIds = PosDeviceDiagnosticRun::where('pos_device_id', $device->id)
+            ->orderByDesc('id')->limit(100)->select('id');
+        PosDeviceDiagnosticRun::where('pos_device_id', $device->id)
+            ->whereNotIn('id', $keepIds)->delete();
+
+        return response()->json(['success' => true, 'run_uuid' => $run->run_uuid]);
     }
 
     /**

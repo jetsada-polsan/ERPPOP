@@ -159,7 +159,7 @@ def launch_ui(app):
         if load_device_config(DATA_DIR) is None and not run_pairing_wizard(DATA_DIR, app):
             return None
         online = bootstrap(DATA_DIR, db, DB_PATH)
-        return run_ui(PosService(db), online=online, data_dir=DATA_DIR, app=app)
+        return run_ui(PosService(db), online=online, data_dir=DATA_DIR, db_path=DB_PATH, app=app)
     except Exception as error:
         log_path = DATA_DIR / "startup-error.log"
         log_path.write_text(traceback.format_exc(), encoding="utf-8")

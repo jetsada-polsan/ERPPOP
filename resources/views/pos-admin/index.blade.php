@@ -63,6 +63,39 @@
         <button type="button" class="pa-tab" :class="tab === 'install' && 'active'" @click="tab = 'install'">วิธีติดตั้ง</button>
     </div>
 
+    @if($diagnosticDevice)
+        <div class="pa-card" data-testid="pos-diagnostic-history">
+            <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                <h2 class="mb-0">ประวัติตรวจเครื่อง: {{ $diagnosticDevice->name }} · {{ $diagnosticDevice->branch?->name_th }}</h2>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ route('pos-admin.index') }}">ปิดประวัติ</a>
+            </div>
+            <div class="small text-muted mb-2">เก็บผลตรวจล่าสุดไม่เกิน 100 รอบต่อเครื่อง</div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>เวลาตรวจ</th><th>โหมด</th><th>ผล</th><th>ใช้เวลา</th><th>CPU</th><th>RAM ว่าง</th><th>Disk ว่าง</th><th>ERP p95</th><th>คำแนะนำ</th></tr></thead>
+                    <tbody>
+                    @forelse($diagnosticHistory as $diag)
+                        @php $machine = $diag->metrics['machine'] ?? []; $network = $diag->metrics['network'] ?? []; @endphp
+                        <tr>
+                            <td class="text-nowrap">{{ $diag->started_at?->format('d/m/Y H:i:s') }}</td>
+                            <td>{{ ['quick' => 'เร็ว', 'standard' => 'มาตรฐาน', 'detailed' => 'ละเอียด'][$diag->mode] ?? $diag->mode }}</td>
+                            <td><span class="badge text-bg-{{ $diag->grade === 'healthy' ? 'success' : ($diag->grade === 'critical' ? 'danger' : 'warning') }}">{{ ['healthy' => 'ปกติ', 'warning' => 'เฝ้าดู', 'critical' => 'ตรวจ'][ $diag->grade] ?? $diag->grade }}</span></td>
+                            <td>{{ number_format($diag->duration_ms / 1000, 1) }} วินาที</td>
+                            <td>{{ $machine['cpu_busy_pct'] ?? '—' }}%</td>
+                            <td>{{ $machine['memory_free_pct'] ?? '—' }}%</td>
+                            <td>{{ $machine['disk_free_pct'] ?? '—' }}%</td>
+                            <td>{{ $network['p95_ms'] ?? '—' }} ms</td>
+                            <td>{{ $diag->assessment['decision'] ?? '—' }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="9" class="text-center text-muted">ยังไม่มีรายงานตรวจเครื่อง</td></tr>
+                    @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @endif
+
     {{-- ภาพรวม: สาขาไหนพร้อม ขาดอะไร กดเพิ่มเครื่องได้เลย --}}
     <div x-show="tab === 'overview'" x-cloak>
         <div class="pa-card" data-testid="pos-readiness">
@@ -162,6 +195,40 @@
                                     <div class="text-muted">รายงาน {{ $d->sync_reported_at->diffForHumans() }}@if($d->app_version) · v{{ $d->app_version }}@endif</div>
                                     @if($d->pending_bills)
                                         <div class="text-danger">บิลค้างส่ง {{ $d->pending_bills }} ใบ</div>
+                                    @endif
+                                    @if($d->latestDiagnostic)
+                                        @php
+                                            $diag = $d->latestDiagnostic;
+                                            $diagMachine = $diag->metrics['machine'] ?? [];
+                                            $diagNetwork = $diag->metrics['network'] ?? [];
+                                            $diagLocal = $diag->metrics['local'] ?? [];
+                                            $diagSync = $diagLocal['last_master_check'] ?? [];
+                                            $diagGrades = ['healthy' => 'ปกติ', 'warning' => 'ควรเฝ้าดู', 'critical' => 'ต้องตรวจ'];
+                                            $diagModes = ['quick' => 'เร็ว', 'standard' => 'มาตรฐาน', 'detailed' => 'ละเอียด'];
+                                        @endphp
+                                        <details class="mt-1">
+                                            <summary class="{{ $diag->grade === 'critical' ? 'text-danger' : ($diag->grade === 'warning' ? 'text-warning-emphasis' : 'text-success') }}">
+                                                ตรวจเครื่องล่าสุด: {{ $diagGrades[$diag->grade] ?? $diag->grade }} · {{ $diagModes[$diag->mode] ?? $diag->mode }}
+                                            </summary>
+                                            <div class="small mt-1">
+                                                {{ $diag->started_at?->format('d/m/Y H:i') }} · {{ number_format($diag->duration_ms / 1000, 1) }} วินาที<br>
+                                                CPU {{ $diagMachine['cpu_busy_pct'] ?? 'ไม่วัด' }}% · RAM ว่าง {{ $diagMachine['memory_free_pct'] ?? 'ไม่ทราบ' }}% ·
+                                                Disk ว่าง {{ $diagMachine['disk_free_pct'] ?? 'ไม่ทราบ' }}% · ERP p95 {{ $diagNetwork['p95_ms'] ?? 'ไม่มีข้อมูล' }} ms<br>
+                                                SQLite: {{ $diag->metrics['sqlite']['integrity'] ?? 'ไม่ตรวจ' }} ·
+                                                คิวบิล {{ $diagLocal['pending_sales'] ?? 0 }} · บิลตรวจ {{ $diagLocal['review_sales'] ?? 0 }}
+                                                @if($diagSync)
+                                                    <br>Sync-check ล่าสุด {{ $diagSync['duration_ms'] ?? '—' }} ms · ดึง {{ $diagSync['downloaded_items'] ?? 0 }} รายการ · {{ $diagSync['checked_at'] ?? '' }}
+                                                @endif
+                                                @foreach(($diag->assessment['flags'] ?? []) as $flag)
+                                                    <div class="{{ ($flag['level'] ?? '') === 'critical' ? 'text-danger' : 'text-warning-emphasis' }}">• {{ $flag['text'] ?? '' }}</div>
+                                                @endforeach
+                                                <div>{{ $diag->assessment['sync_cadence_advice'] ?? '' }}</div>
+                                                <div class="text-muted">{{ $diag->assessment['decision'] ?? '' }}</div>
+                                                <a class="d-inline-block mt-1" href="{{ route('pos-admin.index', ['diagnostics_for' => $d->id]) }}">ดูประวัติการตรวจทั้งหมด</a>
+                                            </div>
+                                        </details>
+                                    @else
+                                        <div class="text-muted">ยังไม่มีผลตรวจสุขภาพเครื่อง</div>
                                     @endif
                                 @else
                                     <span class="text-muted">เครื่องยังไม่รายงาน (โปรแกรมรุ่นเก่า)</span>

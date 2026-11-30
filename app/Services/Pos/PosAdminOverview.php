@@ -60,7 +60,7 @@ class PosAdminOverview
     {
         $since = now()->subDay();
 
-        return PosDevice::with(['user:id,name,username', 'branch:id,code,name_th'])
+        return PosDevice::with(['user:id,name,username', 'branch:id,code,name_th', 'latestDiagnostic'])
             ->orderByRaw('revoked_at is not null')->orderBy('branch_id')->orderBy('terminal_code')->get()
             ->map(function (PosDevice $device) use ($since) {
                 $terminalId = DB::table('pos_terminals')->where('code', $device->terminal_code)->value('id');

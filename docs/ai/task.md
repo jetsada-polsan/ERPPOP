@@ -1,3 +1,21 @@
+# Handoff — 2026-11-30 (POS device diagnostics, workspace only)
+
+## ทำอะไรไป
+- POS Python มีปุ่มตรวจเครื่อง 3 ระดับ: เร็ว (สเปก/พื้นที่/คิว + ERP 1 ครั้ง), มาตรฐาน (SQLite quick_check + CPU sample + ERP 3 ครั้ง), ละเอียด (SQLite integrity_check เต็ม + ERP 5 ครั้ง)
+- เก็บผลใน SQLite ของเครื่อง 100 รอบล่าสุด และส่งผ่าน Device Token ไป `POST /api/pos/diagnostics`; ถ้าออฟไลน์เก็บคิวไว้ส่งเมื่อเชื่อมต่อได้
+- ERP เก็บแยกตาม `pos_device_id` จำกัดไม่เกิน 100 รอบต่อเครื่อง; หน้า `/pos-admin` แสดงผลล่าสุดและตารางประวัติ เลือกดูรายละเอียดได้
+- รายงานไม่มี hostname, Windows username, path, Device Token หรือข้อความ error ดิบ; เก็บ OS/CPU/RAM/disk, ขนาด SQLite, จำนวนข้อมูล/คิว sync, ผล integrity check, latency ERP, เวลา/จำนวนรายการของ sync-check ล่าสุด และผลประเมิน
+- `check_and_sync` เก็บ duration/ชุดที่เปลี่ยน/จำนวนรายการที่ดึงล่าสุดไว้ใน device_settings เพื่อช่วยเทียบภาระจริงของรอบ sync 5 นาที
+
+## ตรวจสอบและข้อจำกัด
+- `php artisan test --compact` ผ่าน **1,195 tests, 1,192 passed, 10,787 assertions, 0 failed, 3 skipped, 6 incomplete**; เพิ่ม `PosDeviceDiagnosticTest` ตรวจรายงานซ้ำไม่สร้างแถวซ้ำ, ต้องมี device token และไม่เขียนใบเสร็จ
+- `php -l` ผ่าน controller, model, migration, routes และ PosAdminOverview ที่แก้; `git diff --check` ผ่าน
+- Python POS tests ยังรันในเครื่องนี้ไม่ได้ (มีแต่ Windows Store alias); Windows build workflow ต้องรันทดสอบ Pytest/py_compile และสร้าง package ก่อนเผยแพร่
+- ยังไม่ migrate/deploy และยังไม่สร้าง/ติดตั้ง EXE; workflow เดิมระบุว่าอย่าใช้ publish pipeline ที่เรียก `ssh-keyscan`
+- ก่อนเปิดใช้ต้อง deploy migration/API และติดตั้ง EXE รุ่นใหม่บน POS เป้าหมาย จากนั้นทดสอบรายงาน 3 โหมดบนเครื่องจริงช่วงร้านเปิดและช่วงว่าง แล้วเทียบประวัติใน POS Admin
+
+---
+
 # Handoff — 2026-11-29 (Isolate BPlus duplicate document failures)
 
 ## Commit

@@ -398,7 +398,7 @@ def parse_weight(text: str) -> float:
     return weight
 
 
-def run_ui(service: PosService, online=None, data_dir=None, app=None):
+def run_ui(service: PosService, online=None, data_dir=None, db_path=None, app=None):
     # Windows ภาษาไทยทำให้ช่องตัวเลขแสดงเลขไทย POS ใช้เลขอารบิกเสมอ
     from PySide6.QtCore import QLocale
     QLocale.setDefault(QLocale.c())
@@ -410,12 +410,13 @@ def run_ui(service: PosService, online=None, data_dir=None, app=None):
     layout_runtime = layout_config["runtime"]
     layout_metrics = _layout_metrics(layout_runtime, layout_config.get("css"))
     try:
-        from PySide6.QtCore import QRegularExpression, QTimer, QSize, Qt
+        from PySide6.QtCore import QRegularExpression, QTimer, QSize, Qt, QThread, Signal
         from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeySequence, QPainter, QPixmap, QRegularExpressionValidator, QShortcut
         from PySide6.QtWidgets import (
             QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QInputDialog,
             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QMenu,
             QFrame, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+            QProgressDialog,
         )
     except ImportError as error:
         raise RuntimeError("ยังไม่ได้ติดตั้ง PySide6: python3 -m pip install -r requirements.txt") from error
@@ -430,6 +431,29 @@ def run_ui(service: PosService, online=None, data_dir=None, app=None):
     )
     app.setFont(QFont(ui_font_family, 14))
     runtime_style = _style_for_layout(layout_runtime, layout_config.get("css"))
+    diagnostic_db_path = db_path or ((data_dir / "pos-python-demo.db") if data_dir else None)
+
+    class DiagnosticTask(QThread):
+        completed = Signal(object)
+        failed = Signal(str)
+
+        def __init__(self, mode: str, parent=None):
+            super().__init__(parent)
+            self.mode = mode
+
+        def run(self) -> None:
+            try:
+                if data_dir is None or diagnostic_db_path is None:
+                    raise RuntimeError("ไม่พบตำแหน่งฐานข้อมูล POS ของเครื่องนี้")
+                config = load_device_config(data_dir)
+                if config is None:
+                    raise RuntimeError("เครื่องนี้ยังไม่ได้ผูกกับ ERP จึงส่งผลตรวจขึ้นหลังบ้านไม่ได้")
+                from .diagnostics import run_diagnostic
+                api = LaravelPosClient(config.server_url, config.device_token,
+                                       timeout_seconds=4, allow_insecure=config.allow_insecure)
+                self.completed.emit(run_diagnostic(diagnostic_db_path, api, self.mode))
+            except Exception as error:
+                self.failed.emit(str(error))
 
     def _qr_pixmap(payload: str, size: int) -> QPixmap:
         matrix = qr_matrix(payload, border=3)
@@ -1041,8 +1065,76 @@ def run_ui(service: PosService, online=None, data_dir=None, app=None):
             actions.addWidget(logs)
             actions.addStretch(1)
             outer.addLayout(actions)
+
+            diagnostics = QGridLayout()
+            diagnostics.addWidget(QLabel("ตรวจสุขภาพเครื่อง (บันทึกในเครื่องและรายงาน ERP)"), 0, 0, 1, 3)
+            for column, (mode, label, tooltip) in enumerate([
+                ("quick", "ตรวจเร็ว", "สเปกเครื่อง, พื้นที่, คิวงาน และทดสอบ ERP 1 ครั้ง"),
+                ("standard", "มาตรฐาน", "เพิ่มตรวจ SQLite และวัด CPU/ERP 3 ครั้ง เวลาขึ้นกับเครือข่าย"),
+                ("detailed", "ละเอียด", "ตรวจ SQLite เต็มและวัด ERP 5 ครั้ง อาจอ่านดิสก์นานตามขนาดฐานข้อมูล"),
+            ]):
+                run_button = QPushButton(label)
+                run_button.setToolTip(tooltip)
+                run_button.setEnabled(data_dir is not None and load_device_config(data_dir) is not None)
+                run_button.clicked.connect(lambda _, selected=mode: self.run_diagnostic(selected))
+                diagnostics.addWidget(run_button, 1, column)
+            outer.addLayout(diagnostics)
             outer.addStretch(1)
             return box
+
+        def run_diagnostic(self, mode: str) -> None:
+            thread = getattr(self, "_diagnostic_thread", None)
+            if thread is not None and thread.isRunning():
+                return
+            self._diagnostic_progress = QProgressDialog("กำลังตรวจเครื่องและเก็บผลไว้...", "", 0, 0, self)
+            self._diagnostic_progress.setWindowTitle("ตรวจสุขภาพ POS")
+            self._diagnostic_progress.setCancelButton(None)
+            self._diagnostic_progress.setWindowModality(Qt.WindowModal)
+            self._diagnostic_progress.setMinimumDuration(0)
+            self._diagnostic_progress.show()
+            thread = DiagnosticTask(mode, self)
+            self._diagnostic_thread = thread
+            thread.completed.connect(self.show_diagnostic_result)
+            thread.failed.connect(self.show_diagnostic_error)
+            thread.finished.connect(self._diagnostic_thread_finished)
+            thread.finished.connect(thread.deleteLater)
+            thread.start()
+
+        def _close_diagnostic_progress(self) -> None:
+            progress = getattr(self, "_diagnostic_progress", None)
+            if progress is not None:
+                progress.close()
+                self._diagnostic_progress = None
+
+        def _diagnostic_thread_finished(self) -> None:
+            self._diagnostic_thread = None
+
+        def show_diagnostic_result(self, report: dict) -> None:
+            self._close_diagnostic_progress()
+            assessment = report["assessment"]
+            metrics = report["metrics"]
+            machine, network, local = metrics["machine"], metrics["network"], metrics["local"]
+            flags = assessment["flags"] or [{"text": "ไม่พบสัญญาณโหลดสูงจากรอบตรวจนี้"}]
+            message = QMessageBox(self)
+            message.setWindowTitle("ผลตรวจสุขภาพ POS")
+            message.setIcon(QMessageBox.Warning if assessment["grade"] != "healthy" else QMessageBox.Information)
+            message.setText(f"ผล: {assessment['grade'].upper()} · โหมด{metrics['mode_label']} · ใช้เวลา {report['duration_ms'] / 1000:.1f} วินาที")
+            message.setInformativeText(
+                f"CPU {machine['cpu_busy_pct'] if machine['cpu_busy_pct'] is not None else 'ไม่รองรับ'}% · "
+                f"RAM ว่าง {machine['memory_free_pct'] if machine['memory_free_pct'] is not None else 'ไม่ทราบ'}% · "
+                f"พื้นที่ว่าง {machine['disk_free_pct']:.1f}% · ERP p95 {network['p95_ms'] if network['p95_ms'] is not None else 'ติดต่อไม่ได้'} ms\n"
+                f"คิวบิล {local['pending_sales']} · บิลรอตรวจ {local['review_sales']} · "
+                f"รายงาน {('บันทึกเข้า ERP แล้ว' if report.get('upload_status') == 'uploaded' else 'เก็บไว้ในเครื่อง รอส่ง ERP')}\n"
+                + "\n".join(f"• {flag['text']}" for flag in flags)
+                + ("\n" + "\n".join(assessment['recommendations']) if assessment['recommendations'] else "")
+                + "\n" + assessment["sync_cadence_advice"]
+            )
+            message.setDetailedText(json.dumps(report, ensure_ascii=False, indent=2))
+            message.exec()
+
+        def show_diagnostic_error(self, error: str) -> None:
+            self._close_diagnostic_progress()
+            QMessageBox.warning(self, "ตรวจเครื่องไม่สำเร็จ", error)
 
         def pairing_section(self) -> QWidget:
             box = QWidget()

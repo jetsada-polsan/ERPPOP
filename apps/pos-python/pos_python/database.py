@@ -206,6 +206,19 @@ CREATE TABLE IF NOT EXISTS sync_runs (
     datasets_json TEXT NOT NULL DEFAULT '{}',
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS diagnostic_runs (
+    run_uuid TEXT PRIMARY KEY,
+    mode TEXT NOT NULL CHECK(mode IN ('quick', 'standard', 'detailed')),
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    metrics_json TEXT NOT NULL,
+    assessment_json TEXT NOT NULL,
+    upload_status TEXT NOT NULL DEFAULT 'pending' CHECK(upload_status IN ('pending', 'uploaded')),
+    upload_error TEXT,
+    uploaded_at TEXT,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS scale_profiles (
     code TEXT PRIMARY KEY,
     prefix TEXT NOT NULL,
