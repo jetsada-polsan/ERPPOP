@@ -80,6 +80,11 @@ location ~* \.(css|js|woff2?|svg|png|jpg|jpeg|ico)$ {
 }
 ```
 
+ทางเลือกที่ไม่ต้องเข้า server เอง: รัน workflow `Server tune` บน GitHub ด้วย `mode=inspect` ก่อน แล้วค่อยรันด้วย `mode=apply`
+workflow นี้ backup `/etc/nginx` และ `.env` ก่อนแก้ แล้วใส่ค่าข้างบนลง `/etc/nginx/conf.d/jeterp-tuning.conf` เฉพาะ directive ที่ยังไม่มี
+ถ้า `nginx -t` ไม่ผ่าน จะลบไฟล์ทิ้งเอง และจะตั้ง `SESSION_SECURE_COOKIE=true` เฉพาะเมื่อเว็บบังคับ https อยู่แล้ว
+ถ้าจะยกเลิก ให้ลบไฟล์ conf นั้นแล้ว reload nginx
+
 หลังแก้ไขคอนฟิก ให้ตรวจไวยากรณ์และโหลด nginx ใหม่ด้วยคำสั่ง:
 
 ```bash
