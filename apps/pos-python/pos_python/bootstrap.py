@@ -10,6 +10,7 @@ ping/sync ที่ล้มเพราะเน็ตไม่ถือว่�
 from __future__ import annotations
 
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from typing import Any
 from .api_client import LaravelPosClient
 from .config import DeviceConfig, load_device_config
 from .database import connect
+from .build_info import APP_VERSION
+from .diagnostics import sync_pending_reports
 from .provisioning import ProvisioningService
 from .sync_worker import SyncWorker
 
@@ -52,7 +55,8 @@ def bootstrap(data_dir: Path, db: sqlite3.Connection, db_path: Path,
             branch = profile.get("branch_id") or _cached_setting(refresh_db, "branch_id")
             if not branch:
                 raise RuntimeError("ERP ไม่คืนสาขาของเครื่อง POS")
-            result = refresh.sync_down(int(branch))
+            result = refresh.check_and_sync(int(branch), app_version=APP_VERSION)
+            result["diagnostic_reports_uploaded"] = sync_pending_reports(refresh_db, api)
             ctx.branch_id = int(branch)
             ctx.terminal_id = (profile.get("device") or {}).get("terminal_code") or _cached_setting(refresh_db, "terminal_code")
             ctx.profile = profile
@@ -61,7 +65,23 @@ def bootstrap(data_dir: Path, db: sqlite3.Connection, db_path: Path,
         finally:
             refresh_db.close()
 
-    worker = SyncWorker(db_path, api, refresh_down=refresh_down)
+    def check_master(pending_bills: int) -> dict[str, Any]:
+        refresh_db = connect(db_path)
+        try:
+            refresh = ProvisioningService(refresh_db, api)
+            branch = _cached_setting(refresh_db, "branch_id") or ctx.branch_id
+            if not branch:
+                raise RuntimeError("ไม่พบสาขาของเครื่อง POS สำหรับตรวจ sync")
+            result = refresh.check_and_sync(int(branch), pending_bills=pending_bills,
+                                            app_version=APP_VERSION)
+            result["diagnostic_reports_uploaded"] = sync_pending_reports(refresh_db, api)
+            ctx.online = True
+            ctx.error = ""
+            return result
+        finally:
+            refresh_db.close()
+
+    worker = SyncWorker(db_path, api, refresh_down=refresh_down, check_master=check_master)
     ctx = OnlineContext(api=api, provisioning=prov, worker=worker)
 
     try:
@@ -73,7 +93,9 @@ def bootstrap(data_dir: Path, db: sqlite3.Connection, db_path: Path,
         ctx.branch_id = profile.get("branch_id")
         ctx.terminal_id = (profile.get("device") or {}).get("terminal_code")
         if ctx.branch_id:
-            prov.sync_down(int(ctx.branch_id))
+            prov.check_and_sync(int(ctx.branch_id), app_version=APP_VERSION)
+            sync_pending_reports(db, api)
+            worker._next_master_check = time.monotonic() + worker.master_check_interval
     except Exception as error:
         # เน็ตล่ม/ERP ตอบช้า — ยังเปิดขายด้วยข้อมูลที่แคชไว้ได้ ไม่ใช่ bootstrap ล้ม
         ctx.online = False

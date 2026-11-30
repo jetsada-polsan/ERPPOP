@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 /**
@@ -51,6 +53,16 @@ class PosDevice extends Model
     public function activeCashierUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'active_cashier_user_id');
+    }
+
+    public function latestDiagnostic(): HasOne
+    {
+        return $this->hasOne(PosDeviceDiagnosticRun::class)->latestOfMany();
+    }
+
+    public function diagnosticRuns(): HasMany
+    {
+        return $this->hasMany(PosDeviceDiagnosticRun::class);
     }
 
     public function isActive(): bool

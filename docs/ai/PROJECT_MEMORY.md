@@ -73,6 +73,8 @@
 
 ## POS Desktop: ข้อเท็จจริงปัจจุบัน
 
+- 2026-11-30: POS Python เพิ่มเครื่องมือตรวจสุขภาพแบบ manual 3 ระดับ (quick/standard/detailed); บันทึกใน SQLite และส่งรายงานแบบ Device Token ไป `pos_device_diagnostic_runs` (100 รอบ/เครื่อง) เพื่อดู latency, CPU/RAM/disk, SQLite, คิว และ sync-check ล่าสุดใน `/pos-admin`. โหมด detailed ทำ SQLite integrity check เต็ม จึงให้ผู้ใช้กดเองเท่านั้น. Workspace ยังไม่ deploy/migrate/build EXE; workflow publish POS เดิมยังห้ามใช้.
+
 - SQLite local มี: `products`, `promotions`, `offline_cashiers`, `checkout_queue`, `pos_sale_history`, `app_state`.
 - ข้อมูล POS เก็บที่ไดรฟ์ `D:` เมื่อมีไดรฟ์ พร้อม backup, restore และ integrity check.
 - POS ต้องได้รับ Device Token ที่ผูกเครื่อง/สาขา จึงเรียก `/api/pos/ping` และซิงก์ได้.

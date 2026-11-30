@@ -11,6 +11,7 @@ connection) เพราะ sqlite3 connection ใช้ข้ามเธรด
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -21,7 +22,9 @@ from .sync_service import SyncService
 class SyncWorker:
     def __init__(self, db_path: Path, api, *, idle_interval: float = 30.0,
                  retry_interval: float = 5.0, on_result: Callable[[dict], None] | None = None,
-                 refresh_down: Callable[[], dict] | None = None):
+                 refresh_down: Callable[[], dict] | None = None,
+                 check_master: Callable[[int], dict] | None = None,
+                 master_check_interval: float = 300.0):
         self.db_path = Path(db_path)
         self.api = api
         self.idle_interval = idle_interval
@@ -30,6 +33,9 @@ class SyncWorker:
         # bootstrap supplies a callback that opens its own SQLite connection.
         # The worker must never share the GUI connection across threads.
         self.refresh_down = refresh_down
+        self.check_master = check_master
+        self.master_check_interval = max(30.0, float(master_check_interval))
+        self._next_master_check = time.monotonic() + self.master_check_interval
         self.needs_down_sync = False
         # สถานะนี้จะเป็น True ได้ต่อเมื่อ bootstrap/manual health check เรียก
         # /api/pos/ping ผ่านแล้วเท่านั้น ห้ามอนุมานจาก pending == 0 เพราะคิวว่าง
@@ -77,9 +83,13 @@ class SyncWorker:
                 self.last_error = ""
             service = SyncService(db, self.api)
             result = service.sync_pending_sales()
+            self.pending = self._pending_count(db)
+            if self.check_master is not None and time.monotonic() >= self._next_master_check:
+                master = self.check_master(self._pending_bill_count(db))
+                result = {**result, "master_sync": master}
+                self._next_master_check = time.monotonic() + self.master_check_interval
             if download:
                 result = {**result, "download": download}
-            self.pending = self._pending_count(db)
             self.review = int(db.execute("SELECT count(*) FROM sync_outbox WHERE status = 'needs_review'").fetchone()[0])
             self.last_result = result
             # ผล sync คิวอย่างเดียวไม่ใช่ health check: คิวว่างไม่เรียก API และ
@@ -106,6 +116,11 @@ class SyncWorker:
         return int(db.execute(
             "SELECT (SELECT count(*) FROM sync_outbox WHERE status IN ('pending', 'failed')) + "
             "(SELECT count(*) FROM auth_events_outbox WHERE synced = 0)"
+        ).fetchone()[0])
+
+    def _pending_bill_count(self, db) -> int:
+        return int(db.execute(
+            "SELECT count(*) FROM sync_outbox WHERE aggregate_type = 'sale' AND status IN ('pending', 'failed')"
         ).fetchone()[0])
 
     def _run(self) -> None:
