@@ -73,8 +73,9 @@ gzip_types text/css application/javascript application/json image/svg+xml;
 
 ```nginx
 location ~* \.(css|js|woff2?|svg|png|jpg|jpeg|ico)$ {
+    # expires sets Cache-Control: max-age itself; a second add_header Cache-Control would duplicate it.
+    # Note: an add_header here stops server-level add_header lines from applying to these files.
     expires 30d;
-    add_header Cache-Control "public";
     try_files $uri =404;
 }
 ```
