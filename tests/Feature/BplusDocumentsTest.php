@@ -1456,10 +1456,12 @@ class BplusDocumentsTest extends TestCase
         DB::table('bplus_sync_documents')->where('ref', 'DSN256911/4861')->update(['problem' => 'ทดสอบปัญหาค้าง']);
         $retry = $materializer->run('B18');
         $this->assertContains(2714605, $retry['processed_keys'], 'ใบที่มีปัญหาค้างต้องลองใหม่ทุกรอบ');
+        $this->assertSame(count($retry['processed_keys']), $retry['processed'], 'จำนวนที่ประมวลผลต้องเท่ากับจำนวน key ที่ประมวลผล');
 
         $expectedKeys = DB::table('bplus_sync_documents')->where('route_code', 'B18')->pluck('bplus_key')->map(fn ($key) => (int) $key)->all();
         $full = $materializer->run('B18', true);
         $this->assertEqualsCanonicalizing($expectedKeys, $full['processed_keys'], 'โหมด full ต้องประมวลผลเอกสาร BPlus ทุก key');
+        $this->assertSame(count($expectedKeys), $full['processed'], 'โหมด full ต้องนับใบที่ประมวลผลครั้งละหนึ่ง');
     }
 
     private function openItem(Document $document): array

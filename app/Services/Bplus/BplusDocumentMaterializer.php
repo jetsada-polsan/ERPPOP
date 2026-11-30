@@ -129,7 +129,6 @@ class BplusDocumentMaterializer
                     continue;
                 }
                 $processed++;
-                $processed++;
                 $processedKeys[] = (int) $row->bplus_key;
                 unset($this->problems[$row->ref]);
 
