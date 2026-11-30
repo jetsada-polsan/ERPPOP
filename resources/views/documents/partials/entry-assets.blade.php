@@ -3,7 +3,9 @@
 <style>
     [x-cloak] { display: none !important; }
     .doc-shell { display: grid; gap: 16px; }
-    .doc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    /* Grid items default to min-width:auto, so one wide child stretched the page past the screen edge. */
+    .doc-shell > * { min-width: 0; }
+    .doc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
     .doc-toolbar-title { display: flex; align-items: center; gap: 10px; }
     .doc-mark { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; background: #e0f7f4; color: #079083; font-size: 20px; }
     .doc-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
